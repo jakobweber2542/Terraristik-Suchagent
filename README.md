@@ -49,7 +49,7 @@ Anzeigen, gemeldet werden nur Anzeigen, die danach neu erscheinen.
 | `/liste` | alle Suchbegriffe |
 | `/suche Abronia` | einmalig online suchen, ohne zu speichern |
 | `/pause` / `/weiter` | Meldungen anhalten / fortsetzen |
-| `/status` | letzte Prüfung, Anzahl Treffer |
+| `/status` | zeigt, dass der Bot läuft (mit Uhrzeit), letzter Treffer, Anzahl Treffer |
 | `/hilfe` | Übersicht |
 
 **Wie gesucht wird:** Titel und Text jeder Anzeige werden durchsucht. Groß-/Kleinschreibung
@@ -61,11 +61,51 @@ meldet nur Anzeigen, in denen einer der Namen **und** eines der Zusatzwörter vo
 Gesucht wird auch innerhalb von Wörtern (`adult` findet auch `subadult`). Abkürzungen wie `O. pumilio` am besten
 zusätzlich als eigenen Begriff anlegen.
 
+Mehrere Befehle in einer Nachricht gehen auch, jeder in einer eigenen Zeile. Um einen langen Begriff zu löschen, am einfachsten erst `/liste` und dann `/del` mit der Nummer.
+
 Befehle werden bei der nächsten Prüfung verarbeitet, also meist innerhalb von 5 Minuten.
 Die Liste kannst du alternativ auch direkt in `keywords.txt` auf GitHub bearbeiten.
 
 ## Gut zu wissen
-- **Takt:** GitHub startet geplante Läufe nur etwa einmal pro Stunde. Deshalb bleibt jeder Lauf rund 90 Minuten aktiv und prüft darin alle 5 Minuten; der nächste Start wartet so lange und übernimmt danach. Neue Anzeigen und Telegram-Befehle werden so meist innerhalb von 5 Minuten bearbeitet. Das hält GitHub Actions praktisch rund um die Uhr beschäftigt – das liegt in einer Grauzone der GitHub-Nutzungsbedingungen.
-- **Public oder Private:** In einem öffentlichen Repository ist GitHub Actions unbegrenzt kostenlos. Dafür sind `keywords.txt` und `state.json` für jeden sichtbar, der das Repository findet (dein Token bleibt geheim). Bei einem privaten Repository sind nur ca. 2000 Freiminuten pro Monat dabei – der Dauerbetrieb braucht rund 43 000, das Repository muss also öffentlich bleiben.
+- **Takt:** Jeder Lauf prüft einmal und ist nach ca. 30 Sekunden fertig. Alle 5 Minuten angestoßen wird er von cron-job.org (siehe unten). GitHubs eigener Zeitplan läuft nur als Reserve mit, weil er sehr unzuverlässig ist und teils stundenlang pausiert.
+- **Nichts geht verloren:** Fiel eine Prüfung aus, blättert der Agent beim nächsten Mal so viele Seiten zurück, bis er wieder bekannte Anzeigen findet (bis zu 25 Seiten).
+- **Public oder Private:** In einem öffentlichen Repository ist GitHub Actions unbegrenzt kostenlos. Dafür sind `keywords.txt` und `state.json` für jeden sichtbar, der das Repository findet (deine Tokens bleiben geheim). Das Repository muss öffentlich bleiben, weil der 5-Minuten-Takt das Freikontingent privater Repositories sprengen würde.
 - **Störungen:** Kann der Agent die Seite mehrmals hintereinander nicht lesen, bekommst du eine Warnung per Telegram, und eine Entwarnung, sobald es wieder klappt.
 - **Pausieren für längere Zeit:** Actions → Suchagent → „…“ → Disable workflow.
+
+## Zuverlässiger Takt mit cron-job.org
+
+GitHub startet geplante Läufe sehr unzuverlässig. Der kostenlose Dienst cron-job.org stößt
+den Agenten stattdessen pünktlich alle 5 Minuten an.
+
+**Stand:** eingerichtet am 14.12.2026. Cronjob „Suchagent“ bei cron-job.org, GitHub-Schlüssel
+„cron-job Suchagent“ gültig bis **14.12.2027**.
+
+### Kontrolle
+- cron-job.org → Cronjobs → Suchagent → **Verlauf**: jede Ausführung sollte „Erfolgreich / 204 No Content“ zeigen.
+- GitHub → **Actions**: alle paar Minuten ein neuer grüner Lauf („Manually run by …“ ist normal, weil er mit deinem Schlüssel gestartet wird).
+- Zeigt cron-job.org „401“ oder „403“, ist der Schlüssel abgelaufen oder falsch → siehe unten.
+
+### Schlüssel erneuern (vor dem 14.12.2027, GitHub schickt vorher eine E-Mail)
+1. GitHub: Profilbild → **Settings** → ganz unten links **Developer settings** →
+   **Personal access tokens → Fine-grained tokens → Generate new token**.
+2. Name z. B. `cron-job Suchagent 2027`, Expiration: **Custom** mit einem Datum in einem Jahr.
+3. Repository access: **Only select repositories** → `Terraristik-Suchagent`.
+4. Permissions → **Add permissions** → **Actions** → **Read and write**.
+5. **Generate token** und den Schlüssel (beginnt mit `github_pat_`) kopieren – er wird nur einmal angezeigt.
+6. cron-job.org → Cronjobs → Suchagent → Reiter **Erweitert** → beim Header `Authorization`
+   den Wert ersetzen durch `Bearer ` + neuer Schlüssel (mit genau einem Leerzeichen) → **Speichern**.
+7. Den alten Schlüssel auf GitHub löschen.
+
+### Falls der Cronjob neu angelegt werden muss
+- Titel: `Suchagent`
+- URL: `https://api.github.com/repos/jakobweber2542/Terraristik-Suchagent/actions/workflows/suchagent.yml/dispatches`
+- Terminplan: **Alle 5 Minuten**
+- Reiter **Erweitert**:
+  - Anfrage-Methode: **POST**
+  - Header:
+    - `Accept` = `application/vnd.github+json`
+    - `X-GitHub-Api-Version` = `2022-11-28`
+    - `Authorization` = `Bearer github_pat_...` (dein Schlüssel)
+    - `Content-Type` = `application/json`
+  - Anfrage-Body: `{"ref":"main"}`
