@@ -21,8 +21,6 @@ Lasius
 Pheidole
 Messor
 Crematogaster
-Paratrechina
-Weberameisen
 Honigtopfameisen
 Honeypot ant
 termites
