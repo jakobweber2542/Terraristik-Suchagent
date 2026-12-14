@@ -51,3 +51,5 @@ australasiae skorpion|scorpion
 spinifer skorpion|scorpion|heterometrus
 Waldskorpion
 forest scorpion
+jaegeri
+poecilogyrus
