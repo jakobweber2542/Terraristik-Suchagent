@@ -34,7 +34,6 @@ Harpegnathos venator
 Formikarium
 Formicarium
 Epiperipatus
-Clemmys|Clemys|Tropfenschildkröte adult|geschlechtsreif|weibchen|female
 Eirenis
 Thamnophis|sirtalis|strumpfband|garter melanis|melanic|
 Schwimmwühlen
