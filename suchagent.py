@@ -19,6 +19,11 @@ import sys
 import time
 import unicodedata
 from datetime import datetime, timezone
+try:
+    from zoneinfo import ZoneInfo
+    VIENNA = ZoneInfo("Europe/Vienna")
+except Exception:  # noqa: BLE001
+    VIENNA = None
 from pathlib import Path
 from urllib.parse import quote_plus
 
@@ -29,6 +34,7 @@ BASE = "https://www.terraristik.com"
 LIST_URL = BASE + "/tb/kaufen-und-verkaufen/terraristik-anzeigen/01/"
 SEARCH_URL = LIST_URL + "?ftsearch={q}"
 PAGES = 2                      # 2 Seiten = die neuesten 40 Anzeigen pro Lauf
+MAX_PAGES = 25                 # nach einer langen Pause bis zu 25 Seiten nachholen
 MAX_SEEN = 1500                # so viele Anzeigen-Nummern merken wir uns
 FAIL_ALERT_AFTER = 12          # nach so vielen Fehlversuchen in Folge (ca. 1 Stunde): Warnung schicken
 
@@ -172,6 +178,7 @@ HELP = (
     "Mit | reicht eine von mehreren Varianten: "
     "<code>/add Clemmys|Tropfenschildkröte adult|geschlechtsreif</code> meldet Anzeigen mit "
     "(Clemmys oder Tropfenschildkröte) und (adult oder geschlechtsreif).\n"
+    "Mehrere Befehle in einer Nachricht gehen auch, jeder in einer eigenen Zeile.\n"
     "Befehle werden bei der nächsten Prüfung verarbeitet (meist innerhalb von 5 Minuten)."
 )
 
@@ -220,6 +227,34 @@ def search_now(query: str, limit: int = 5) -> str:
     return "\n".join(out)
 
 
+def split_commands(text: str) -> list[tuple[str, str]]:
+    """Eine Nachricht kann mehrere Befehle enthalten, jeder in einer eigenen Zeile:
+         /del Clemmys
+         /del 5
+    Zeilen ohne / am Anfang gehören zum Befehl davor (/add mit einem Begriff pro Zeile).
+    Ohne / am Anfang ist der ganze Text kein Befehl -> cmd ''."""
+    cmds: list[list[str]] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("/"):
+            cmd, _, arg = line.partition(" ")
+            cmds.append([cmd.lower().split("@")[0], arg.strip()])
+        elif cmds:
+            cmds[-1][1] = (cmds[-1][1] + ", " + line) if cmds[-1][1] else line
+        else:
+            return [("", " ".join(text.split()))]
+    return [(c, a) for c, a in cmds]
+
+
+def vienna_time(dt: datetime | None = None) -> str:
+    dt = dt or datetime.now(timezone.utc)
+    if VIENNA is not None:
+        return dt.astimezone(VIENNA).strftime("%d.%m.%Y %H:%M")
+    return dt.strftime("%d.%m.%Y %H:%M") + " UTC"
+
+
 def handle_updates(state: dict, kws: list[str]) -> list[str]:
     """Verarbeitet neue Telegram-Nachrichten. Gibt die (evtl. geänderten) Stichworte zurück."""
     if not TOKEN:
@@ -250,76 +285,84 @@ def handle_updates(state: dict, kws: list[str]) -> list[str]:
             log("Nachricht von fremdem Chat ignoriert:", chat_id)
             continue
 
-        cmd, _, arg = text.partition(" ")
-        cmd = cmd.lower().split("@")[0]
-        arg = arg.strip()
+        for cmd, arg in split_commands(text):
 
-        if cmd in ("/start", "/hilfe", "/help"):
-            send(chat_id, HELP)
+            if cmd in ("/start", "/hilfe", "/help"):
+                send(chat_id, HELP)
 
-        elif cmd == "/add":
-            if not arg:
-                send(chat_id, "Bitte so: <code>/add Uroplatus</code>")
-                continue
-            added, existing = [], []
-            for item in [x.strip() for x in arg.split(",") if x.strip()]:
-                if any(normalize(item) == normalize(k) for k in kws):
-                    existing.append(item)
+            elif cmd == "/add":
+                if not arg:
+                    send(chat_id, "Bitte so: <code>/add Uroplatus</code>")
+                    continue
+                added, existing = [], []
+                for item in [x.strip() for x in arg.split(",") if x.strip()]:
+                    if any(normalize(item) == normalize(k) for k in kws):
+                        existing.append(item)
+                    else:
+                        kws.append(item)
+                        added.append(item)
+                reply = []
+                if added:
+                    reply.append("✅ Hinzugefügt: " + ", ".join(html.escape(a) for a in added))
+                if existing:
+                    reply.append("ℹ️ Schon in der Liste: " + ", ".join(html.escape(e) for e in existing))
+                send(chat_id, "\n".join(reply))
+                for item in added:
+                    send(chat_id, search_now(item))
+
+            elif cmd in ("/del", "/remove", "/delete"):
+                if not arg:
+                    send(chat_id, "Bitte so: <code>/del Uroplatus</code> oder <code>/del 3</code>\n\n"
+                         + format_list(kws))
+                    continue
+                removed = []
+                for item in [x.strip() for x in arg.split(",") if x.strip()]:
+                    if item.isdigit() and 1 <= int(item) <= len(kws):
+                        removed.append(kws[int(item) - 1])
+                    else:
+                        removed += [k for k in kws if normalize(k) == normalize(item)]
+                if removed:
+                    kws = [k for k in kws if k not in removed]
+                    send(chat_id, "🗑 Entfernt: " + ", ".join(html.escape(r) for r in removed))
                 else:
-                    kws.append(item)
-                    added.append(item)
-            reply = []
-            if added:
-                reply.append("✅ Hinzugefügt: " + ", ".join(html.escape(a) for a in added))
-            if existing:
-                reply.append("ℹ️ Schon in der Liste: " + ", ".join(html.escape(e) for e in existing))
-            send(chat_id, "\n".join(reply))
-            for item in added:
-                send(chat_id, search_now(item))
+                    # Teil eines Begriffs angegeben? Passende Zeilen mit Nummer vorschlagen.
+                    probe = normalize(arg).strip()
+                    similar = [(i, k) for i, k in enumerate(kws, 1)
+                               if probe and (probe in normalize(k) or normalize(k).strip() in probe)]
+                    if similar:
+                        send(chat_id, f"„{html.escape(arg)}“ ist kein ganzer Suchbegriff. "
+                                      "Meintest du einen davon? Dann lösche ihn mit der Nummer:\n"
+                             + "\n".join(f"<code>/del {i}</code>  {html.escape(k)}" for i, k in similar))
+                    else:
+                        send(chat_id, "Nicht gefunden.\n\n" + format_list(kws))
 
-        elif cmd in ("/del", "/remove", "/delete"):
-            if not arg:
-                send(chat_id, "Bitte so: <code>/del Uroplatus</code> oder <code>/del 3</code>\n\n"
-                     + format_list(kws))
-                continue
-            removed = []
-            for item in [x.strip() for x in arg.split(",") if x.strip()]:
-                if item.isdigit() and 1 <= int(item) <= len(kws):
-                    removed.append(kws[int(item) - 1])
-                else:
-                    removed += [k for k in kws if normalize(k) == normalize(item)]
-            if removed:
-                kws = [k for k in kws if k not in removed]
-                send(chat_id, "🗑 Entfernt: " + ", ".join(html.escape(r) for r in removed))
+            elif cmd in ("/liste", "/list"):
+                send(chat_id, format_list(kws))
+
+            elif cmd in ("/suche", "/search"):
+                send(chat_id, search_now(arg) if arg else "Bitte so: <code>/suche Phelsuma</code>")
+
+            elif cmd == "/pause":
+                state["paused"] = True
+                send(chat_id, "⏸ Benachrichtigungen pausiert. Mit /weiter geht's wieder los.")
+
+            elif cmd in ("/weiter", "/resume"):
+                state["paused"] = False
+                send(chat_id, "▶️ Benachrichtigungen laufen wieder.")
+
+            elif cmd == "/status":
+                send(chat_id,
+                     f"<b>Status</b>\n✅ Bot läuft – diese Antwort kommt aus der Prüfung von "
+                     f"{vienna_time()}\n"
+                     f"Letzter Treffer: {html.escape(state.get('last_hit', 'noch keiner'))}\n"
+                     f"Suchbegriffe: {len(kws)}\n"
+                     f"Pausiert: {'ja' if state.get('paused') else 'nein'}\n"
+                     f"Treffer bisher gemeldet: {state.get('hits_total', 0)}")
+
             else:
-                send(chat_id, "Nicht gefunden.\n\n" + format_list(kws))
-
-        elif cmd in ("/liste", "/list"):
-            send(chat_id, format_list(kws))
-
-        elif cmd in ("/suche", "/search"):
-            send(chat_id, search_now(arg) if arg else "Bitte so: <code>/suche Phelsuma</code>")
-
-        elif cmd == "/pause":
-            state["paused"] = True
-            send(chat_id, "⏸ Benachrichtigungen pausiert. Mit /weiter geht's wieder los.")
-
-        elif cmd in ("/weiter", "/resume"):
-            state["paused"] = False
-            send(chat_id, "▶️ Benachrichtigungen laufen wieder.")
-
-        elif cmd == "/status":
-            last = state.get("last_ok", "noch nie")
-            send(chat_id,
-                 f"<b>Status</b>\nLetzte erfolgreiche Prüfung: {html.escape(last)} (UTC)\n"
-                 f"Suchbegriffe: {len(kws)}\n"
-                 f"Pausiert: {'ja' if state.get('paused') else 'nein'}\n"
-                 f"Treffer bisher gemeldet: {state.get('hits_total', 0)}")
-
-        else:
-            # Text ohne Befehl: als Suchbegriff anbieten statt zu ignorieren
-            send(chat_id, f"Meintest du <code>/add {html.escape(text)}</code>?\n"
-                          "Schicke /hilfe für alle Befehle.")
+                # Text ohne Befehl: als Suchbegriff anbieten statt zu ignorieren
+                send(chat_id, f"Meintest du <code>/add {html.escape(arg)}</code>?\n"
+                              "Schicke /hilfe für alle Befehle.")
     return kws
 
 
@@ -420,15 +463,23 @@ def parse_listing(page_html: str) -> list[dict]:
     return ads
 
 
-def fetch_newest() -> list[dict]:
+def fetch_newest(max_seen_id: int = 0) -> list[dict]:
+    """Lädt die neuesten Anzeigen. Fiel eine Prüfung aus (z. B. GitHub war verzögert),
+    wird weiter geblättert, bis wieder bekannte Anzeigen kommen – so geht nichts verloren."""
     ads, seen_ids = [], set()
-    for page in range(PAGES):
+    for page in range(MAX_PAGES):
         url = LIST_URL if page == 0 else f"{LIST_URL}?split={page * 20}&type_selection=0"
-        for ad in parse_listing(fetch(url)):
+        page_ads = parse_listing(fetch(url))
+        for ad in page_ads:
             if ad["id"] not in seen_ids:
                 seen_ids.add(ad["id"])
                 ads.append(ad)
         time.sleep(1.5)  # höflich zur Seite sein
+        newer = sum(1 for a in page_ads if int(a["id"]) > max_seen_id)
+        if page + 1 >= PAGES and (not max_seen_id or newer < 10):
+            break
+    if page + 1 > PAGES:
+        log(f"Nachgeholt: {page + 1} Seiten gelesen, weil seit der letzten Prüfung viel Zeit verging")
     return ads
 
 
@@ -456,7 +507,8 @@ def main() -> int:
     first_run = "seen" not in state
 
     try:
-        ads = fetch_newest()
+        seen_list = state.get("seen", [])
+        ads = fetch_newest(max((int(x) for x in seen_list), default=0))
         if not ads:
             raise RuntimeError("Keine Anzeigen auf der Seite gefunden – hat sich das Layout geändert?")
     except Exception as e:  # noqa: BLE001
@@ -486,6 +538,7 @@ def main() -> int:
             if matched:
                 send(owner, format_hit(ad, matched))
                 state["hits_total"] = state.get("hits_total", 0) + 1
+                state["last_hit"] = vienna_time() + " – " + ad["title"][:60]
                 log("Treffer:", ad["id"], ad["title"], matched)
 
     state["seen"] = state.get("seen", []) + [a["id"] for a in sorted(new_ads, key=lambda a: int(a["id"]))]
