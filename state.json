@@ -1,7 +1,6 @@
 {
  "fails": 0,
  "seen": [
-  "1076874",
   "1079275",
   "1097840",
   "1098437",
@@ -1500,11 +1499,12 @@
   "1122435",
   "1122436",
   "1122437",
-  "1115843"
+  "1115843",
+  "1122438"
  ],
  "tg_offset": 731156999,
  "owner": 9171403146,
- "last_ok": "23.12.2026 12:40",
- "hits_total": 45,
- "last_hit": "21.12.2026 08:45 – Cubaris sp. Jupiter - Zierassel - Amber Tiger - Assel - Terr"
+ "last_ok": "23.12.2026 13:01",
+ "hits_total": 46,
+ "last_hit": "23.12.2026 14:01 – Suche kleinbleibende Schlangenarten"
 }
