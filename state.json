@@ -1,7 +1,6 @@
 {
  "fails": 0,
  "seen": [
-  "1121343",
   "1121344",
   "1121345",
   "1121346",
@@ -1500,11 +1499,12 @@
   "1122751",
   "1122752",
   "1106765",
-  "1122753"
+  "1122753",
+  "1122754"
  ],
  "tg_offset": 731157000,
  "owner": 9171403146,
- "last_ok": "29.12.2026 16:10",
- "hits_total": 47,
- "last_hit": "26.12.2026 13:05 – Mantids, some jumping spiders, scorps and others"
+ "last_ok": "29.12.2026 17:01",
+ "hits_total": 48,
+ "last_hit": "29.12.2026 18:01 – Paraphidippus basalis, Phidippus regius Apalachicola, North "
 }
